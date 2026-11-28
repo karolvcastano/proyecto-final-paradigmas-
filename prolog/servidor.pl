@@ -46,6 +46,7 @@ la misma respuesta. El servidor solo guarda en disco cuál es la actual
 :- use_module(generar_hechos, [generar/5]).
 :- use_module(preguntas).
 :- use_module(parser).
+:- use_module(sensores, []).
 
 :- http_handler(root(pregunta), atender_pregunta, [methods([post])]).
 :- http_handler(root(evidencia), atender_evidencia, [methods([post])]).
@@ -87,7 +88,10 @@ cargar_version(M, V) :-
         directory_file_path(D, B, F),
         exists_file(F),
         load_files(F, [if(not_loaded), silent(true)]),
-        M:version_evidencia(V)
+        M:version_evidencia(V),
+        % Calcula una vez los puntos de control de los sensores (tabla
+        % compartida entre hilos) para que la primera pregunta sea rápida.
+        ignore(catch(sensores:puntos_control(M, _), _, true))
     ).
 
 modulo_de_version(V, M) :-

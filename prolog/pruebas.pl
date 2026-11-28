@@ -32,6 +32,9 @@ dir(D) :- module_property(pruebas, file(F)), file_directory_name(F, D).
 ruta(Rel, Abs) :- dir(D), directory_file_path(D, Rel, Abs).
 
 ev(M) :-
+    once(ev_(M)).
+
+ev_(M) :-
     ruta('hechos/actual.txt', F),
     read_file_to_string(F, S, []),
     split_string(S, "\n", "\r ", [A|_]), atom_string(M, A),
@@ -47,7 +50,9 @@ fixture(Nombre, Opciones, M) :-
 
 r(P, V) :- r(P, V, _, _).
 r(P, V, E) :- r(P, V, E, _).
-r(P, V, E, Info) :- ev(M), responder_con_limite(M, P, 10, respuesta(V, E), Info).
+r(P, V, E, Info) :-
+    ev(M), once(responder_con_limite(M, P, 10, respuesta(V0, E0), Info0)),
+    V = V0, E = E0, Info = Info0.
 
 texto(T, V) :- texto(T, V, _).
 texto(T, V, E) :- pregunta_texto(T, P), r(P, V, E).
@@ -62,7 +67,7 @@ evid_ids(E, Ids) :- findall(Id, member(ev(Id, _), E), Ids).
 
 test(irene_con_certeza_en_gen_0130) :-
     r(donde_pudo_estar("IV-07", "01:30"), si, E, info(Resumen, D)),
-    sub_string(Resumen, _, _, _, "con certeza en GEN"),
+    once(sub_string(Resumen, _, _, _, "con certeza en GEN")),
     findall(L, member(L-respuesta(si, _), D), ['GEN']),
     evid_ids(E, Ids),
     memberchk('tarjetas-00004', Ids),
@@ -89,13 +94,13 @@ test(vidal_no_pasa_a_gen_0240) :-
 
 test(almacen_helado_indicio_p8) :-
     r(puerta_abierta("P8", "corte", "corte"), si, E, info(Resumen, _)),
-    sub_string(Resumen, _, _, _, "11.8 a -6.3"),
-    sub_string(Resumen, _, _, _, "entre 01:50:00 y 02:00:00"),
+    once(sub_string(Resumen, _, _, _, "11.8 a -6.3")),
+    once(sub_string(Resumen, _, _, _, "entre 01:50:00 y 02:00:00")),
     evid_ids(E, Ids), memberchk('temperatura-00005', Ids), memberchk('temperatura-00009', Ids).
 
 test(cinco_de_seis_a_las_0220) :-
     r(fuera_de_modulos("02:20"), si, E, info(Resumen, _)),
-    sub_string(Resumen, _, _, _, "5 de 6"),
+    once(sub_string(Resumen, _, _, _, "5 de 6")),
     once(( member(ev('presencia.csv', T), E), sub_string(T, _, _, _, "vale para algún instante") )).
 
 :- end_tests(anexo_a).
@@ -189,8 +194,8 @@ test(gen_a_ext_en_4_y_5_minutos_si) :-
     r(recorrido_en("irene", "GEN", "EXT", 5), si, _).
 
 test(com_a_ext_necesita_8_minutos) :-
-    once(r(recorrido_en("irene", "COM", "EXT", 7), no, _, info(R, _))),
-    sub_string(R, _, _, _, "al menos 8").
+    r(recorrido_en("irene", "COM", "EXT", 7), no, _, info(R, _)),
+    once(sub_string(R, _, _, _, "al menos 8")).
 
 :- end_tests(tiempo).
 
@@ -243,7 +248,7 @@ test(palanca_p8_desde_adentro_siempre) :-
     r(puerta_abierta("P8", "01:00", "01:05"), si, E),
     once(( member(ev(enunciado, T), E), sub_string(T, _, _, _, "palanca") )),
     ev(M),
-    paso(M, cierto, 'IV-07', 'P8', 'ALM', 'EXT', 3600, 4000, 3600, _),
+    once(paso(M, cierto, 'IV-07', 'P8', 'ALM', 'EXT', 3600, 4000, 3600, _)),
     \+ paso(M, cierto, 'IV-07', 'P8', 'EXT', 'ALM', 3600, 4000, _, _).
 
 test(p8_exterior_no_se_desbloquea_en_el_corte) :-

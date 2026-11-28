@@ -30,7 +30,7 @@ alguna asignación válida se vuelven "puntos de control" de la persona.
 :- use_module(estacion).
 :- use_module(recorridos).
 
-:- table puntos_control/2.
+:- table puntos_control/2 as shared.
 
 %!  lecturas(+Ev, -Lecturas)
 %   Lecturas = [lectura(Ini, Fin, Conteos)], Conteos = [M-N-Id].
