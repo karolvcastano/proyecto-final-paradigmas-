@@ -3,6 +3,7 @@
        lugar/2,
        modulo_con_sensor/2,
        conecta/5,
+       vecinos/3,
        persona_c2/2,
        nombre_persona/3,
        ventana_evento/4,
@@ -34,6 +35,12 @@ desde T+120 (ver README, "Convención del lector").
 :- use_module(library(lists)).
 :- use_module(library(apply)).
 
+% Tabling: memoriza predicados que solo leen hechos de una versión. Es
+% evaluación declarativa (no assert/retract): la respuesta es la misma
+% con o sin tabla, solo más rápida.
+:- table lugar/2, cruce/8, tarjeta_perdida/3, sin_energia/5,
+         puerta_en_corte/5, registro_corrupto/7, vecinos/3.
+
 %!  pasillo(-Segundos)
 %   Regla 1 del enunciado: recorrer un pasillo toma 2 minutos.
 pasillo(120).
@@ -58,6 +65,11 @@ modulo_con_sensor(Ev, M) :-
 conecta(Ev, P, A, B, L) :- Ev:puerta(P, A, B, L).
 conecta(Ev, P, A, B, L) :- Ev:puerta(P, B, A, L).
 
+%!  vecinos(+Ev, +A, -Vecinos)
+%   Vecinos = [P-B] de A, ordenados.
+vecinos(Ev, A, Vs) :-
+    (   setof(P-B, L^conecta(Ev, P, A, B, L), Vs0) -> Vs = Vs0 ; Vs = [] ).
+
 persona_c2(Ev, X) :- Ev:persona(X, _, _).
 
 nombre_persona(Ev, X, Nombre) :-
@@ -81,13 +93,15 @@ cruce(Ev, Id, Tarjeta, P, A, B, T, Estado) :-
 %   C1 marca contradictorio el uso de una tarjeta reportada perdida en
 %   la bitácora. Desde ese reporte no se asume que el titular la usó.
 tarjeta_perdida(Ev, Tarjeta, Evid) :-
+    once(tarjeta_perdida_(Ev, Tarjeta, Evid)).
+
+tarjeta_perdida_(Ev, Tarjeta, Evid) :-
     Ev:evento(Id, _, _, tarjeta, _, _, Tarjeta, _, _, _, _, _, contradictorio, Motivo),
     (   id_en_texto(Motivo, "bitacora-", IdBit)
     ->  Evid = [ev(Id, "C1 marca este uso como contradictorio: la tarjeta fue reportada perdida"),
                 ev(IdBit, "la bitácora reporta la tarjeta como perdida")]
     ;   Evid = [ev(Id, "C1 marca este uso de la tarjeta como contradictorio")]
-    ),
-    !.
+    ).
 
 id_en_texto(Texto, Prefijo, Id) :-
     sub_string(Texto, Antes, _, _, Prefijo),
@@ -168,7 +182,7 @@ registro_corrupto(Ev, Id, Tarjetas, P, A, B, PatronHora) :-
     Ev:evento(Id, _, _, tarjeta, _, _, _, _, _, _, _, _, corrupto, Motivo),
     sub_string(Motivo, Antes0, _, _, "linea cruda: "),
     Antes is Antes0 + 13,
-    sub_string(Motivo, Antes, _, 0, Linea), !,
+    sub_string(Motivo, Antes, _, 0, Linea),
     split_string(Linea, ",", " ", [STs, STar, SP, SDesde|_]),
     atom_string(P, SP),
     string_chars(STs, CsTs),
@@ -189,11 +203,16 @@ comodin_o_igual(C, C).
 %!  hora_patron(+Patron, -T)
 %   Genera en orden creciente los segundos del día cuyo HH:MM:SS unifica
 %   con el patrón.
-hora_patron(Patron, T) :-
-    between(0, 23, H), between(0, 59, M), between(0, 59, S),
-    format(chars(Cs), "~|~`0t~d~2+:~|~`0t~d~2+:~|~`0t~d~2+", [H, M, S]),
-    coincide(Patron, Cs),
+hora_patron([H1,H2,_,M1,M2,_,S1,S2], T) :-
+    componente(23, [H1,H2], H),
+    componente(59, [M1,M2], M),
+    componente(59, [S1,S2], S),
     T is H*3600 + M*60 + S.
+
+componente(Max, Patron, N) :-
+    between(0, Max, N),
+    format(chars(Cs), "~|~`0t~d~2+", [N]),
+    coincide(Patron, Cs).
 
 % --- Paso por una puerta -------------------------------------------------
 

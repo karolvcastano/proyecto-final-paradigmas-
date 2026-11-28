@@ -2,6 +2,7 @@
        anclas/3,
        llegada/9,
        posible/7,
+       posible_valor/5,
        lugar_texto/2
    ]).
 :- encoding(utf8).
@@ -24,6 +25,8 @@ estación tenga ciclos (el anillo COM-DOR-LAB-A-LAB-B-GEN-RAD-COM).
 :- use_module(library(apply)).
 :- use_module(library(pairs)).
 :- use_module(estacion).
+
+:- table anclas/3.
 
 % --- Anclas ----------------------------------------------------------------
 
@@ -84,7 +87,7 @@ camino(Ev, Modo, X, A, E, B, Lim, Vis, Arr, Evid) :-
 %   Para cada puerta y vecino, el primer instante posible entre todas las
 %   razones (sin lector, corte, registro, palanca...).
 mejor_paso(Ev, Modo, X, A, E, TMax, P, N, Tau, EvP) :-
-    setof(P0-N0, L^conecta(Ev, P0, A, N0, L), Vecinos),
+    vecinos(Ev, A, Vecinos),
     member(P-N, Vecinos),
     findall(T-EvT, paso(Ev, Modo, X, P, A, N, E, TMax, T, EvT), Ops),
     keysort(Ops, [Tau-EvP|_]).
@@ -113,6 +116,18 @@ posible(Ev, X, Extra, Q, Valor, Evid, Modo) :-
     ->  Valor = no_se_puede_saber, Modo = amplio
     ;   Valor = no, Modo = ninguno,
         explicar_no(Ev, X, Items, Q, Evid)
+    ).
+
+%!  posible_valor(+Ev, +X, +Extra, +Q, -Valor)
+%   Como posible/7 pero sin armar la explicación (más rápido; lo usan
+%   los sensores para calcular dominios).
+posible_valor(Ev, X, Extra, Q, Valor) :-
+    anclas(Ev, X, Anclas),
+    append(Anclas, Extra, Items0),
+    ordenar_items(Items0, Items),
+    (   factible(Ev, cierto, X, Items, Q, _) -> Valor = si
+    ;   factible(Ev, amplio, X, Items, Q, _) -> Valor = no_se_puede_saber
+    ;   Valor = no
     ).
 
 ordenar_items(Items0, Items) :-
