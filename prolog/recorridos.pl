@@ -1,0 +1,267 @@
+:- module(recorridos, [
+       anclas/3,
+       llegada/9,
+       posible/7,
+       lugar_texto/2
+   ]).
+:- encoding(utf8).
+
+/** <module> Dónde pudo estar cada persona
+
+Una persona tiene una línea de tiempo de "anclas": lugares donde la
+evidencia la pone, cada uno con una ventana [Ini, Fin]. Preguntar si X
+pudo estar en un lugar es insertar ese lugar como un ancla más y ver si
+existe un recorrido que pase por todas en orden.
+
+El recorrido entre dos anclas se calcula con el tiempo mínimo de llegada
+sobre caminos SIMPLES (lista de visitados). Como se puede esperar en
+cualquier módulo, volver a pasar por un módulo nunca hace llegar antes;
+por eso basta con caminos simples y la búsqueda termina aunque la
+estación tenga ciclos (el anillo COM-DOR-LAB-A-LAB-B-GEN-RAD-COM).
+*/
+
+:- use_module(library(lists)).
+:- use_module(library(apply)).
+:- use_module(library(pairs)).
+:- use_module(estacion).
+
+% --- Anclas ----------------------------------------------------------------
+
+%!  anclas(+Ev, +X, -Items)
+%   Items = [item(en(Lugar), Ini, Fin, Evidencia)], ordenados por Ini.
+%   Vienen de los registros de la tarjeta propia (si no fue reportada
+%   perdida) y de lo que X dice de sí mismo con módulo (radio, bitácora).
+anclas(Ev, X, Items) :-
+    findall(Ini-item(L, Ini, Fin, E), ancla(Ev, X, L, Ini, Fin, E), Pares),
+    keysort(Pares, Ordenados),
+    pairs_values(Ordenados, Items).
+
+ancla(Ev, X, en(A), T, T, [ev(Id, Txt)]) :-
+    cruce(Ev, Id, X, P, A, B, T, Estado),
+    \+ tarjeta_perdida(Ev, X, _),
+    hora_texto(T, H),
+    (   Estado == denegado
+    ->  format(string(Txt), "~w intenta ~w de ~w a ~w a las ~w y el lector lo deniega: sigue en ~w", [X, P, A, B, H, A])
+    ;   format(string(Txt), "~w sale de ~w por ~w a las ~w (el registro marca la salida)", [X, A, P, H])
+    ).
+ancla(Ev, X, en(B), T2, T2, [ev(Id, Txt)]) :-
+    cruce(Ev, Id, X, P, A, B, T, valido),
+    \+ tarjeta_perdida(Ev, X, _),
+    pasillo(D), T2 is T + D,
+    hora_texto(T2, H),
+    format(string(Txt), "~w llega a ~w a las ~w: sale de ~w por ~w y el pasillo toma 2 minutos", [X, B, H, A, P]).
+ancla(Ev, X, en(M), Ini, Fin, [ev(Id, Txt)]) :-
+    Ev:evento(Id, _, _, Tipo, _, _, X, M, _, _, _, _, valido, _),
+    memberchk(Tipo, [radio, bitacora]), M \== null,
+    Ev:ventana(Id, Ini, Fin),
+    intervalo_texto(Ini, Fin, Int),
+    format(string(Txt), "~w dice de sí mismo que está en ~w (~w ~w)", [X, M, Tipo, Int]).
+
+% --- Tiempo mínimo de llegada ----------------------------------------------
+
+%!  llegada(+Ev, +Modo, +X, +A, +E, +B, +Limite, -Llegada, -Evidencia)
+%   X está en A desde E. Llegada es el primer instante en que puede estar
+%   en B sin pasar de Limite.
+llegada(_, _, _, A, E, A, Lim, E, []) :- !, E =< Lim.
+llegada(Ev, Modo, X, A, E, B, Lim, Arr, Evid) :-
+    findall(T-Ev1, camino(Ev, Modo, X, A, E, B, Lim, [A], T, Ev1), Sols),
+    keysort(Sols, [Arr-Evid|_]).
+
+camino(Ev, Modo, X, A, E, B, Lim, Vis, Arr, Evid) :-
+    pasillo(D), TMax is Lim - D,
+    mejor_paso(Ev, Modo, X, A, E, TMax, P, N, Tau, EvP),
+    \+ memberchk(N, Vis),
+    T2 is Tau + D,
+    paso_texto(X, P, A, N, Tau, T2, Paso),
+    append(EvP, [Paso], Ev0),
+    (   N == B
+    ->  Arr = T2, Evid = Ev0
+    ;   N \== 'EXT',
+        camino(Ev, Modo, X, N, T2, B, Lim, [N|Vis], Arr, Ev1),
+        append(Ev0, Ev1, Evid)
+    ).
+
+%   Para cada puerta y vecino, el primer instante posible entre todas las
+%   razones (sin lector, corte, registro, palanca...).
+mejor_paso(Ev, Modo, X, A, E, TMax, P, N, Tau, EvP) :-
+    setof(P0-N0, L^conecta(Ev, P0, A, N0, L), Vecinos),
+    member(P-N, Vecinos),
+    findall(T-EvT, paso(Ev, Modo, X, P, A, N, E, TMax, T, EvT), Ops),
+    keysort(Ops, [Tau-EvP|_]).
+
+paso_texto(X, P, A, N, Tau, T2, ev(recorrido, Txt)) :-
+    hora_texto(Tau, H1), hora_texto(T2, H2),
+    format(string(Txt), "~w cruza ~w de ~w a ~w: sale a las ~w y llega a las ~w", [X, P, A, N, H1, H2]).
+
+% --- Posibilidad de un lugar ------------------------------------------------
+
+%!  posible(+Ev, +X, +Extra, +Q, -Valor, -Evidencia, -Nivel)
+%   Q = item(en(L) | pasillo(P), Ini, Fin, EvQ). Extra son ítems
+%   adicionales (los puntos de control de los sensores). Valor es
+%   si | no | no_se_puede_saber:
+%     - si: hay un recorrido que respeta las reglas y toda la evidencia;
+%     - no_se_puede_saber: solo lo hay si se acepta algo que no se puede
+%       descartar (palanca desde afuera, registro corrupto);
+%     - no: no hay ninguno; la evidencia dice qué lo impide.
+posible(Ev, X, Extra, Q, Valor, Evid, Modo) :-
+    anclas(Ev, X, Anclas),
+    append(Anclas, Extra, Items0),
+    ordenar_items(Items0, Items),
+    (   factible(Ev, cierto, X, Items, Q, Evid)
+    ->  Valor = si, Modo = cierto
+    ;   factible(Ev, amplio, X, Items, Q, Evid)
+    ->  Valor = no_se_puede_saber, Modo = amplio
+    ;   Valor = no, Modo = ninguno,
+        explicar_no(Ev, X, Items, Q, Evid)
+    ).
+
+ordenar_items(Items0, Items) :-
+    map_list_to_pairs([item(_, I, _, _), I]>>true, Items0, Pares),
+    keysort(Pares, Ord),
+    pairs_values(Ord, Items).
+
+factible(Ev, Modo, X, Items, Q, Evid) :-
+    insertar(Q, Items, Antes, Despues),
+    append(Antes, [Q|Despues], Todos),
+    length(Antes, K),
+    propagar(Ev, Modo, X, Todos, none, Segs),
+    relevante(K, Segs, Evid0),
+    list_to_set(Evid0, Evid),
+    !.
+
+% Todas las posiciones posibles de Q entre los ítems (backtracking). La
+% propagación descarta las que no respetan el orden del tiempo.
+insertar(_, Items, [], Items).
+insertar(Q, [I|Is], [I|As], Ds) :- insertar(Q, Is, As, Ds).
+
+%   Segs = [seg(EvidenciaDelItem, EvidenciaDelCamino)] por cada ítem.
+propagar(_, _, _, [], _, []).
+propagar(Ev, Modo, X, [It|Its], Estado, [seg(EvI, EvC)|Segs]) :-
+    avanzar(Ev, Modo, X, Estado, It, Estado2, EvI, EvC),
+    propagar(Ev, Modo, X, Its, Estado2, Segs).
+
+avanzar(Ev, Modo, X, Estado, item(opciones(Ops), _, _, EvO), Estado2, EvI, EvC) :- !,
+    member(op(L, S, Nivel, EvOp), Ops),
+    ( Modo == amplio -> true ; Nivel == cierto ),
+    append(EvO, EvOp, EvI0),
+    avanzar(Ev, Modo, X, Estado, item(L, S, S, EvI0), Estado2, EvI, EvC).
+avanzar(_, _, _, none, item(en(L), I, _, EvI), estado(L, I), EvI, []) :- !.
+avanzar(Ev, Modo, X, estado(L0, E), item(en(L), I, F, EvI), estado(L, E2), EvI, EvC) :-
+    llegada(Ev, Modo, X, L0, E, L, F, Arr, EvC),
+    E2 is max(Arr, I).
+avanzar(Ev, Modo, X, Estado, item(pasillo(P), I, F, EvI), estado(B, T2), EvI, EvC) :-
+    pasillo(D),
+    conecta(Ev, P, A, B, _),
+    Lo0 is I - D + 1, Hi is F - 1,
+    (   Estado = estado(L0, E)
+    ->  llegada(Ev, Modo, X, L0, E, A, Hi, ArrA, EvA)
+    ;   ArrA = Lo0, EvA = []
+    ),
+    Lo is max(ArrA, Lo0),
+    findall(T-EvT, paso(Ev, Modo, X, P, A, B, Lo, Hi, T, EvT), Ops),
+    keysort(Ops, [Tau-EvP|_]),
+    T2 is Tau + D,
+    paso_texto(X, P, A, B, Tau, T2, Paso),
+    append([EvA, EvP, [Paso]], EvC).
+
+% Evidencia que sostiene la respuesta: el ítem anterior a Q, el camino
+% hasta Q, Q, el camino hasta el ítem siguiente y ese ítem.
+relevante(K, Segs, Evid) :-
+    nth0(K, Segs, seg(EvQ, EvIn)),
+    (   K > 0, K0 is K - 1, nth0(K0, Segs, seg(EvAnt, _)) -> true ; EvAnt = [] ),
+    (   K1 is K + 1, nth0(K1, Segs, seg(EvSig, EvOut)) -> true ; EvSig = [], EvOut = [] ),
+    append([EvAnt, EvIn, EvQ, EvOut, EvSig], Evid).
+
+% --- Explicación de un "no" ---------------------------------------------
+
+%   Se toma el orden natural (Q después de los ítems que empiezan antes)
+%   y se explica el tramo que falla: qué lugares eran alcanzables y por
+%   qué cada puerta de salida de esa región estaba cerrada o no daba el
+%   tiempo.
+explicar_no(Ev, X, Items, Q, Evid) :-
+    Q = item(LQ, IQ, _, EvQ),
+    partition([item(_, I, _, _)]>>(I =< IQ), Items, Antes, Despues),
+    (   propagar(Ev, amplio, X, Antes, none, _),
+        ultimo_estado(Ev, X, Antes, Estado)
+    ->  true
+    ;   Estado = none
+    ),
+    lugar_texto(LQ, TQ),
+    (   Antes = [], Despues = []
+    ->  format(string(T), "~w no pudo estar en ~w", [X, TQ]), Evid = [ev(recorrido, T)|EvQ]
+    ;   tramo_falla(Ev, X, Estado, Q, Antes, Despues, Evid0),
+        append(EvQ, Evid0, Evid1),
+        list_to_set(Evid1, Evid)
+    ).
+
+ultimo_estado(_, _, [], none) :- !.
+ultimo_estado(Ev, X, Items, Estado) :-
+    propagar_estado(Ev, X, Items, none, Estado).
+
+propagar_estado(_, _, [], E, E).
+propagar_estado(Ev, X, [It|Its], E0, E) :-
+    avanzar(Ev, amplio, X, E0, It, E1, _, _), !,
+    propagar_estado(Ev, X, Its, E1, E).
+
+tramo_falla(Ev, X, Estado, Q, Antes, _Despues, Evid) :-
+    Estado = estado(L0, E),
+    \+ avanzar(Ev, amplio, X, Estado, Q, _, _, _), !,
+    last(Antes, item(_, _, _, EvAnt)),
+    Q = item(LQ, _, FQ, _),
+    objetivo(Ev, LQ, Objetivos),
+    bloqueo_region(Ev, X, L0, E, FQ, Objetivos, EvB),
+    append(EvAnt, EvB, Evid).
+tramo_falla(Ev, X, _, Q, _, Despues, Evid) :-
+    Q = item(LQ, IQ, _, _),
+    Despues = [Sig|_], !,
+    Sig = item(LS, _, FS, EvSig0),
+    (   LS = opciones(Ops)
+    ->  findall(O, ( member(op(L, _, _, _), Ops), objetivo(Ev, L, Os), member(O, Os) ), Objs0),
+        sort(Objs0, Objs),
+        findall(E1, member(op(_, _, _, E1), Ops), Es), append(Es, EvOps),
+        append(EvSig0, EvOps, EvSig),
+        Ops = [op(_, S, _, _)|_], Lim = S
+    ;   objetivo(Ev, LS, Objs), EvSig = EvSig0, Lim = FS
+    ),
+    (   LQ = en(L0) -> Origenes = [L0] ; objetivo(Ev, LQ, Origenes) ),
+    findall(EvB, ( member(O, Origenes), bloqueo_region(Ev, X, O, IQ, Lim, Objs, EvB) ), EvBs),
+    append(EvBs, EvB1),
+    append(EvSig, EvB1, Evid).
+tramo_falla(_, X, _, Q, _, _, [ev(recorrido, T)]) :-
+    Q = item(LQ, _, _, _), lugar_texto(LQ, TQ),
+    format(string(T), "ningún recorrido de ~w pasa por ~w respetando la evidencia", [X, TQ]).
+
+objetivo(_, en(L), [L]).
+objetivo(Ev, pasillo(P), Ls) :- findall(L, conecta(Ev, P, L, _, _), Ls).
+
+%   Región alcanzable desde L0 (en E) antes de Lim, y por qué cada puerta
+%   de su frontera no deja llegar a tiempo.
+bloqueo_region(Ev, X, L0, E, Lim, Objetivos, Evid) :-
+    findall(N-T, ( lugar(Ev, N), llegada(Ev, amplio, X, L0, E, N, Lim, T, _) ), Alc),
+    pairs_keys(Alc, Region),
+    intervalo_texto(E, Lim, Int),
+    atomic_list_concat(Region, ', ', RT),
+    atomic_list_concat(Objetivos, ' o ', OT),
+    format(string(T0), "desde ~w ~w, ~w solo pudo llegar a: ~w; no a ~w", [L0, Int, X, RT, OT]),
+    findall(EvP,
+            ( member(A-TA, Alc),
+              conecta(Ev, P, A, B, _), \+ memberchk(B, Region),
+              frontera(Ev, X, P, A, B, TA, Lim, EvP) ),
+            EvPs),
+    append(EvPs, EvF),
+    append([ev(recorrido, T0)], EvF, Evid).
+
+frontera(Ev, X, P, A, B, TA, Lim, Evid) :-
+    pasillo(D),
+    (   paso(Ev, amplio, X, P, A, B, TA, Lim, Tau, _)
+    ->  T2 is Tau + D, hora_texto(T2, H), hora_texto(Lim, HL),
+        format(string(T), "por ~w llegaría a ~w a las ~w, después de ~w: no alcanza el tiempo (2 minutos por pasillo)", [P, B, H, HL]),
+        Evid = [ev(enunciado, T)]
+    ;   motivo_bloqueo(Ev, X, P, A, B, TA, Lim, Evid)
+    ->  true
+    ;   Evid = []
+    ).
+
+lugar_texto(en(L), L).
+lugar_texto(pasillo(P), T) :- format(atom(T), "el pasillo de ~w", [P]).
+lugar_texto(opciones(_), 'los lugares que permiten los sensores').
