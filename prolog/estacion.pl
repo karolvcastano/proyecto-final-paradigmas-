@@ -39,7 +39,8 @@ desde T+120 (ver README, "Convención del lector").
 % evaluación declarativa (no assert/retract): la respuesta es la misma
 % con o sin tabla, solo más rápida.
 :- table lugar/2, cruce/8, tarjeta_perdida/3, sin_energia/5,
-         puerta_en_corte/5, registro_corrupto/7, vecinos/3.
+         puerta_en_corte/5, registro_corrupto/7, vecinos/3,
+         horas_corrupto/3.
 
 %!  pasillo(-Segundos)
 %   Regla 1 del enunciado: recorrer un pasillo toma 2 minutos.
@@ -200,6 +201,15 @@ coincide([C|Cs], [D|Ds]) :- comodin_o_igual(C, D), coincide(Cs, Ds).
 comodin_o_igual(C, _) :- memberchk(C, ['?', '#']), !.
 comodin_o_igual(C, C).
 
+%!  horas_corrupto(+Ev, +Id, -Ts)
+%   Instantes (ordenados) en que pudo ocurrir el registro corrupto: los
+%   que encajan con su patrón y en los que el lector tenía energía (sin
+%   energía no habría registro).
+horas_corrupto(Ev, Id, Ts) :-
+    registro_corrupto(Ev, Id, _, P, _, _, Patron),
+    findall(T, ( hora_patron(Patron, T), \+ en_corte(Ev, P, T) ), Ts0),
+    sort(Ts0, Ts).
+
 %!  hora_patron(+Patron, -T)
 %   Genera en orden creciente los segundos del día cuyo HH:MM:SS unifica
 %   con el patrón.
@@ -248,12 +258,11 @@ paso(Ev, amplio, _, P, 'EXT', B, TMin, TMax, TMin, [ev(supuesto, T)]) :-
     conecta(Ev, P, 'EXT', B, _),
     format(string(T), "no se sabe si la palanca de ~w funciona desde afuera: no se puede descartar que se entrara sin registro", [P]).
 paso(Ev, amplio, X, P, A, B, TMin, TMax, Tau, [ev(Id, Txt)]) :-
-    registro_corrupto(Ev, Id, Tarjetas, P, A, B, Patron),
+    registro_corrupto(Ev, Id, Tarjetas, P, A, B, _),
     memberchk(X, Tarjetas),
-    hora_patron(Patron, Tau),
-    TMin =< Tau, Tau =< TMax,
-    \+ en_corte(Ev, P, Tau),
-    !,
+    horas_corrupto(Ev, Id, Ts),
+    member(Tau, Ts), Tau >= TMin, !,
+    Tau =< TMax,
     format(string(Txt), "registro corrupto: solo puede ser la tarjeta ~w en ~w desde ~w, a una hora que no se puede leer", [X, P, A]).
 
 %!  motivo_bloqueo(+Ev, +X, +P, +A, +B, +Ini, +Fin, -Evidencia)

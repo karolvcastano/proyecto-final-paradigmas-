@@ -24,6 +24,7 @@ estación tenga ciclos (el anillo COM-DOR-LAB-A-LAB-B-GEN-RAD-COM).
 :- use_module(library(lists)).
 :- use_module(library(apply)).
 :- use_module(library(pairs)).
+:- use_module(library(assoc)).
 :- use_module(estacion).
 
 :- table anclas/3.
@@ -65,23 +66,48 @@ ancla(Ev, X, en(M), Ini, Fin, [ev(Id, Txt)]) :-
 %!  llegada(+Ev, +Modo, +X, +A, +E, +B, +Limite, -Llegada, -Evidencia)
 %   X está en A desde E. Llegada es el primer instante en que puede estar
 %   en B sin pasar de Limite.
+%
+%   Búsqueda en profundidad por caminos simples (lista de visitados) con
+%   poda: Mejores es un assoc Módulo -> Tiempo-Evidencia que se pasa como
+%   acumulador (no es estado global). Un camino que llega a un módulo no
+%   antes que lo ya conocido se abandona, porque esperar nunca empeora la
+%   llegada. Termina aunque haya ciclos: cada rama visita cada módulo una
+%   sola vez y hay finitos módulos.
 llegada(_, _, _, A, E, A, Lim, E, []) :- !, E =< Lim.
 llegada(Ev, Modo, X, A, E, B, Lim, Arr, Evid) :-
-    findall(T-Ev1, camino(Ev, Modo, X, A, E, B, Lim, [A], T, Ev1), Sols),
-    keysort(Sols, [Arr-Evid|_]).
+    empty_assoc(M0),
+    put_assoc(A, M0, E-[], M1),
+    explorar(Ev, Modo, X, A, E, Lim, [A], [], M1, M),
+    get_assoc(B, M, Arr-Evid0),
+    reverse(Evid0, EvidR), append(EvidR, Evid).
 
-camino(Ev, Modo, X, A, E, B, Lim, Vis, Arr, Evid) :-
+%!  mejores_llegadas(+Ev, +Modo, +X, +A, +E, +Limite, -Pares)
+%   Pares = [Módulo-Llegada] alcanzables desde A antes de Limite.
+mejores_llegadas(Ev, Modo, X, A, E, Lim, Pares) :-
+    empty_assoc(M0),
+    put_assoc(A, M0, E-[], M1),
+    explorar(Ev, Modo, X, A, E, Lim, [A], [], M1, M),
+    findall(N-T, gen_assoc(N, M, T-_), Pares).
+
+explorar(Ev, Modo, X, A, E, Lim, Vis, Camino, M0, M) :-
     pasillo(D), TMax is Lim - D,
-    mejor_paso(Ev, Modo, X, A, E, TMax, P, N, Tau, EvP),
-    \+ memberchk(N, Vis),
-    T2 is Tau + D,
-    paso_texto(X, P, A, N, Tau, T2, Paso),
-    append(EvP, [Paso], Ev0),
-    (   N == B
-    ->  Arr = T2, Evid = Ev0
-    ;   N \== 'EXT',
-        camino(Ev, Modo, X, N, T2, B, Lim, [N|Vis], Arr, Ev1),
-        append(Ev0, Ev1, Evid)
+    findall(paso(P, N, Tau, EvP), mejor_paso(Ev, Modo, X, A, E, TMax, P, N, Tau, EvP), Pasos),
+    foldl(seguir(Ev, Modo, X, A, Lim, Vis, Camino), Pasos, M0, M).
+
+seguir(Ev, Modo, X, A, Lim, Vis, Camino, paso(P, N, Tau, EvP), M0, M) :-
+    pasillo(D), T2 is Tau + D,
+    (   memberchk(N, Vis)
+    ->  M = M0
+    ;   get_assoc(N, M0, T0-_), T0 =< T2
+    ->  M = M0
+    ;   paso_texto(X, P, A, N, Tau, T2, Paso),
+        append(EvP, [Paso], EvT),
+        Camino1 = [EvT|Camino],
+        put_assoc(N, M0, T2-Camino1, M1),
+        (   N == 'EXT'
+        ->  M = M1
+        ;   explorar(Ev, Modo, X, N, T2, Lim, [N|Vis], Camino1, M1, M)
+        )
     ).
 
 %   Para cada puerta y vecino, el primer instante posible entre todas las
@@ -149,22 +175,49 @@ factible(Ev, Modo, X, Items, Qs, Evid) :-
     insertar(Items, Antes, Despues),
     append([Antes, Qs, Despues], Todos),
     length(Antes, K), length(Qs, NQ),
-    propagar(Ev, Modo, X, Todos, none, Segs),
+    estados(Ev, Modo, X, Todos, [st(none, [])], [st(_, SegsR)|_]),
+    reverse(SegsR, Segs),
     relevante(K, NQ, Segs, Evid0),
     list_to_set(Evid0, Evid),
     !.
+
+%!  estados(+Ev, +Modo, +X, +Items, +Estados0, -Estados)
+%   Avanza ítem por ítem el conjunto de estados posibles st(Estado, Segs)
+%   con Estado = estado(Lugar, Desde). De varios estados en el mismo lugar
+%   se conserva el que llega antes: se puede esperar, así que llegar antes
+%   nunca empeora lo que sigue. Así la propagación es lineal en los ítems
+%   en vez de probar todas las combinaciones de opciones de los sensores.
+estados(_, _, _, [], S, S).
+estados(Ev, Modo, X, [It|Its], S0, S) :-
+    findall(st(E1, [seg(EvI, EvC)|Sg]),
+            ( member(st(E0, Sg), S0),
+              avanzar(Ev, Modo, X, E0, It, E1, EvI, EvC) ),
+            S1),
+    S1 \== [],
+    podar(S1, S2),
+    estados(Ev, Modo, X, Its, S2, S).
+
+podar(S1, S2) :-
+    findall(L-T-St, ( member(St, S1), St = st(estado(L, T), _) ), Ps),
+    msort_claves(Ps, Ord),
+    primeros_por_lugar(Ord, S2).
+
+msort_claves(Ps, Ord) :-
+    map_list_to_pairs([L-T-_, L-T]>>true, Ps, Kp),
+    keysort(Kp, Ord0),
+    pairs_values(Ord0, Ord).
+
+primeros_por_lugar([], []).
+primeros_por_lugar([L-_-St|R], [St|S]) :-
+    exclude([L1-_-_]>>(L1 == L), R, R1),
+    primeros_por_lugar(R1, S).
 
 % Todas las posiciones posibles de Q entre los ítems (backtracking). La
 % propagación descarta las que no respetan el orden del tiempo.
 insertar(Items, [], Items).
 insertar([I|Is], [I|As], Ds) :- insertar(Is, As, Ds).
 
-%   Segs = [seg(EvidenciaDelItem, EvidenciaDelCamino)] por cada ítem.
-propagar(_, _, _, [], _, []).
-propagar(Ev, Modo, X, [It|Its], Estado, [seg(EvI, EvC)|Segs]) :-
-    avanzar(Ev, Modo, X, Estado, It, Estado2, EvI, EvC),
-    propagar(Ev, Modo, X, Its, Estado2, Segs).
-
+%   avanzar(+Ev, +Modo, +X, +Estado0, +Item, -Estado, -EvItem, -EvCamino)
 avanzar(Ev, Modo, X, Estado, item(opciones(Ops), _, _, EvO), Estado2, EvI, EvC) :- !,
     member(op(L, S, Nivel, EvOp), Ops),
     ( Modo == amplio -> true ; Nivel == cierto ),
@@ -209,14 +262,18 @@ explicar_no(Ev, X, Items, [Q1, item(en(B), _, F2, EvQ2)], Evid) :- !,
     Q1 = item(en(A), I1, _, EvQ1),
     (   posible_valor_items(Ev, X, Items, Q1, no)
     ->  explicar_no(Ev, X, Items, [Q1], Evid)
-    ;   bloqueo_region(Ev, X, A, I1, F2, [B], EvB),
+    ;   \+ llegada(Ev, amplio, X, A, I1, B, F2, _, _)
+    ->  bloqueo_region(Ev, X, A, I1, F2, [B], EvB),
         append([EvQ1, EvQ2, EvB], Evid0), list_to_set(Evid0, Evid)
+    ;   % Llega a B a tiempo: lo que falla es seguir desde B hasta la
+        % evidencia posterior.
+        explicar_no(Ev, X, Items, [item(en(B), I1, F2, EvQ2)], Evid1),
+        append(EvQ1, Evid1, Evid0), list_to_set(Evid0, Evid)
     ).
 explicar_no(Ev, X, Items, [Q], Evid) :-
     Q = item(LQ, IQ, _, EvQ),
     partition([item(_, I, _, _)]>>(I =< IQ), Items, Antes, Despues),
-    (   propagar(Ev, amplio, X, Antes, none, _),
-        ultimo_estado(Ev, X, Antes, Estado)
+    (   estados(Ev, amplio, X, Antes, [st(none, [])], [st(Estado, _)|_])
     ->  true
     ;   Estado = none
     ),
@@ -230,15 +287,6 @@ explicar_no(Ev, X, Items, [Q], Evid) :-
 
 posible_valor_items(Ev, X, Items, Q, Valor) :-
     (   factible(Ev, amplio, X, Items, [Q], _) -> Valor = posible ; Valor = no ).
-
-ultimo_estado(_, _, [], none) :- !.
-ultimo_estado(Ev, X, Items, Estado) :-
-    propagar_estado(Ev, X, Items, none, Estado).
-
-propagar_estado(_, _, [], E, E).
-propagar_estado(Ev, X, [It|Its], E0, E) :-
-    avanzar(Ev, amplio, X, E0, It, E1, _, _), !,
-    propagar_estado(Ev, X, Its, E1, E).
 
 tramo_falla(Ev, X, Estado, Q, Antes, _Despues, Evid) :-
     Estado = estado(L0, E),
@@ -274,7 +322,7 @@ objetivo(Ev, pasillo(P), Ls) :- findall(L, conecta(Ev, P, L, _, _), Ls).
 %   Región alcanzable desde L0 (en E) antes de Lim, y por qué cada puerta
 %   de su frontera no deja llegar a tiempo.
 bloqueo_region(Ev, X, L0, E, Lim, Objetivos, Evid) :-
-    findall(N-T, ( lugar(Ev, N), llegada(Ev, amplio, X, L0, E, N, Lim, T, _) ), Alc),
+    mejores_llegadas(Ev, amplio, X, L0, E, Lim, Alc0), keysort(Alc0, Alc),
     pairs_keys(Alc, Region),
     intervalo_texto(E, Lim, Int),
     atomic_list_concat(Region, ', ', RT),
