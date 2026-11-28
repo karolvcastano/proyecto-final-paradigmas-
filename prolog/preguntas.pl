@@ -24,12 +24,14 @@ Preguntas (los argumentos son textos; se validan aquí):
   - recorrido_entre(Persona, Origen, HoraSalida, Destino, HoraLlegada)
   - cruzar(Persona, Origen, Destino, Hora)
   - quien_uso_tarjeta(Tarjeta)
+  - quien_uso_tarjeta_en(Tarjeta, Puerta)
   - quien_uso_registro(IdRegistro)
   - puerta_abierta(Puerta, Desde, Hasta)
   - fuera_de_modulos(Hora)
   - no_entendida(Texto, Motivo)
 
-Una hora HH:MM vale para todo ese minuto; HH:MM:SS es un instante.
+Una hora HH:MM vale para todo ese minuto; HH:MM:SS es un instante; la
+palabra "corte" como hora es el intervalo del corte de energía.
 "Entre H1 y H2" va del inicio de H1 al final de H2.
 
 "no" solo sale cuando la evidencia lo descarta; la ausencia de un
@@ -45,6 +47,8 @@ evidencia no cubre para responder "no".
 :- use_module(estacion).
 :- use_module(recorridos).
 :- use_module(sensores).
+
+:- discontiguous resolver/4.
 
 %!  responder_con_limite(+Ev, +Pregunta, +Segundos, -Respuesta, -Info)
 %   Ninguna pregunta queda sin respuesta: si se pasa del límite o falla
@@ -103,6 +107,7 @@ tipo_args(recorrido_en,      [persona, lugar, lugar, minutos]).
 tipo_args(recorrido_entre,   [persona, lugar, desde, lugar, hasta]).
 tipo_args(cruzar,            [persona, lugar, lugar, hora]).
 tipo_args(quien_uso_tarjeta, [tarjeta]).
+tipo_args(quien_uso_tarjeta_en, [tarjeta, puerta]).
 tipo_args(quien_uso_registro,[registro]).
 tipo_args(puerta_abierta,    [puerta, desde, hasta]).
 tipo_args(fuera_de_modulos,  [hora]).
@@ -132,9 +137,9 @@ validar_arg(_, minutos, A, V) :- !,
     ;   format(string(T), "\"~w\" no es una cantidad de minutos", [A]),
         V = error(no_se_puede_saber, [ev(sistema, T)], "No se puede saber: los minutos no son un número válido.")
     ).
-validar_arg(_, Clase, A, V) :-
+validar_arg(Ev, Clase, A, V) :-
     memberchk(Clase, [desde, hasta, hora]),
-    (   ventana_hora(A, I, F)
+    (   ( ventana_corte(Ev, A, I, F) ; ventana_hora(A, I, F) )
     ->  ( Clase == desde -> V = I ; Clase == hasta -> V = F ; V = I-F )
     ;   format(string(T), "\"~w\" no es una hora válida (use HH:MM o HH:MM:SS, de 00:00 a 23:59)", [A]),
         V = error(no_se_puede_saber, [ev(sistema, T)], "No se puede saber: la hora no es válida.")
@@ -142,6 +147,16 @@ validar_arg(_, Clase, A, V) :-
 
 resultado_arg(ok(X), X).
 resultado_arg(error(V, E, R), error(V, E, R)).
+
+%   "corte": desde el primer corte de energía hasta que vuelve.
+ventana_corte(Ev, A, I, F) :-
+    texto_norm(A, "corte"),
+    aggregate_all(min(T), ( Ev:evento(Id, _, _, energia_corte, _, _, _, _, _, _, _, _, valido, _),
+                            Ev:ventana(Id, T, _) ), I),
+    number(I),
+    aggregate_all(min(T), ( Ev:evento(Id, _, _, energia_restablecido, _, _, _, _, _, _, _, _, valido, _),
+                            Ev:ventana(Id, T, _), T > I ), F0),
+    ( number(F0) -> F is F0 - 1 ; F = 86399 ).
 
 %!  ventana_hora(+Texto, -Ini, -Fin)
 %   "01:30" -> todo el minuto; "01:30:15" -> ese instante. Acepta ':' y '.'.
@@ -343,12 +358,18 @@ resolver(Ev, cruzar(X, A, B, I-F), respuesta(V, Evid), info(Resumen, [])) :-
 resolver(Ev, quien_uso_registro(Id), R, Info) :-
     uso_registro(Ev, Id, R, Info).
 
-resolver(Ev, quien_uso_tarjeta(Tar), respuesta(V, Evid), info(Resumen, Rs)) :-
-    findall(T-Id, ( cruce(Ev, Id, Tar, _, _, _, T, _) ), Ps0), keysort(Ps0, Ps),
+resolver(Ev, quien_uso_tarjeta(Tar), R, Info) :-
+    uso_tarjeta(Ev, Tar, _, R, Info).
+resolver(Ev, quien_uso_tarjeta_en(Tar, P), R, Info) :-
+    uso_tarjeta(Ev, Tar, P, R, Info).
+
+uso_tarjeta(Ev, Tar, P, respuesta(V, Evid), info(Resumen, Rs)) :-
+    findall(T-Id, ( cruce(Ev, Id, Tar, P, _, _, T, _) ), Ps0), keysort(Ps0, Ps),
     (   Ps == []
-    ->  V = no, format(string(E), "no hay ningún registro de la tarjeta ~w en tarjetas.csv", [Tar]),
+    ->  V = no, ( var(P) -> PT = "" ; format(string(PT), " en ~w", [P]) ),
+        format(string(E), "no hay ningún registro de la tarjeta ~w~w en tarjetas.csv", [Tar, PT]),
         Evid = [ev('tarjetas.csv', E)], Rs = [],
-        format(string(Resumen), "No: la tarjeta ~w no se usó esa noche.", [Tar])
+        format(string(Resumen), "No: no hay registros de la tarjeta ~w~w.", [Tar, PT])
     ;   findall(Id-R1-Txt, ( member(_-Id, Ps), uso_registro(Ev, Id, R1, info(Txt, _)) ), Rs0),
         findall(Id-R1, member(Id-R1-_, Rs0), Rs),
         findall(Txt, member(_-_-Txt, Rs0), Txts),
