@@ -99,55 +99,65 @@ paso_texto(X, P, A, N, Tau, T2, ev(recorrido, Txt)) :-
 % --- Posibilidad de un lugar ------------------------------------------------
 
 %!  posible(+Ev, +X, +Extra, +Q, -Valor, -Evidencia, -Nivel)
-%   Q = item(en(L) | pasillo(P), Ini, Fin, EvQ). Extra son ítems
-%   adicionales (los puntos de control de los sensores). Valor es
-%   si | no | no_se_puede_saber:
+%   Q = item(en(L) | pasillo(P), Ini, Fin, EvQ), o una lista de ítems que
+%   deben cumplirse seguidos (un recorrido de A a B). Extra son ítems
+%   adicionales (los puntos de control de los sensores) y excluir(Id)
+%   para no usar las anclas que vienen de un registro (se usa al
+%   preguntar quién hizo ese registro). Valor es si | no | no_se_puede_saber:
 %     - si: hay un recorrido que respeta las reglas y toda la evidencia;
 %     - no_se_puede_saber: solo lo hay si se acepta algo que no se puede
 %       descartar (palanca desde afuera, registro corrupto);
 %     - no: no hay ninguno; la evidencia dice qué lo impide.
 posible(Ev, X, Extra, Q, Valor, Evid, Modo) :-
-    anclas(Ev, X, Anclas),
-    append(Anclas, Extra, Items0),
-    ordenar_items(Items0, Items),
-    (   factible(Ev, cierto, X, Items, Q, Evid)
+    items(Ev, X, Extra, Items),
+    lista_q(Q, Qs),
+    (   factible(Ev, cierto, X, Items, Qs, Evid)
     ->  Valor = si, Modo = cierto
-    ;   factible(Ev, amplio, X, Items, Q, Evid)
+    ;   factible(Ev, amplio, X, Items, Qs, Evid)
     ->  Valor = no_se_puede_saber, Modo = amplio
     ;   Valor = no, Modo = ninguno,
-        explicar_no(Ev, X, Items, Q, Evid)
+        explicar_no(Ev, X, Items, Qs, Evid)
     ).
 
 %!  posible_valor(+Ev, +X, +Extra, +Q, -Valor)
 %   Como posible/7 pero sin armar la explicación (más rápido; lo usan
 %   los sensores para calcular dominios).
 posible_valor(Ev, X, Extra, Q, Valor) :-
-    anclas(Ev, X, Anclas),
-    append(Anclas, Extra, Items0),
-    ordenar_items(Items0, Items),
-    (   factible(Ev, cierto, X, Items, Q, _) -> Valor = si
-    ;   factible(Ev, amplio, X, Items, Q, _) -> Valor = no_se_puede_saber
+    items(Ev, X, Extra, Items),
+    lista_q(Q, Qs),
+    (   factible(Ev, cierto, X, Items, Qs, _) -> Valor = si
+    ;   factible(Ev, amplio, X, Items, Qs, _) -> Valor = no_se_puede_saber
     ;   Valor = no
     ).
+
+lista_q(Q, Qs) :- ( is_list(Q) -> Qs = Q ; Qs = [Q] ).
+
+items(Ev, X, Extra, Items) :-
+    anclas(Ev, X, Anclas0),
+    findall(Id, member(excluir(Id), Extra), Excluir),
+    exclude([item(_, _, _, E)]>>( member(ev(Id, _), E), memberchk(Id, Excluir) ), Anclas0, Anclas),
+    exclude([T]>>(T = excluir(_)), Extra, Extra1),
+    append(Anclas, Extra1, Items0),
+    ordenar_items(Items0, Items).
 
 ordenar_items(Items0, Items) :-
     map_list_to_pairs([item(_, I, _, _), I]>>true, Items0, Pares),
     keysort(Pares, Ord),
     pairs_values(Ord, Items).
 
-factible(Ev, Modo, X, Items, Q, Evid) :-
-    insertar(Q, Items, Antes, Despues),
-    append(Antes, [Q|Despues], Todos),
-    length(Antes, K),
+factible(Ev, Modo, X, Items, Qs, Evid) :-
+    insertar(Items, Antes, Despues),
+    append([Antes, Qs, Despues], Todos),
+    length(Antes, K), length(Qs, NQ),
     propagar(Ev, Modo, X, Todos, none, Segs),
-    relevante(K, Segs, Evid0),
+    relevante(K, NQ, Segs, Evid0),
     list_to_set(Evid0, Evid),
     !.
 
 % Todas las posiciones posibles de Q entre los ítems (backtracking). La
 % propagación descarta las que no respetan el orden del tiempo.
-insertar(_, Items, [], Items).
-insertar(Q, [I|Is], [I|As], Ds) :- insertar(Q, Is, As, Ds).
+insertar(Items, [], Items).
+insertar([I|Is], [I|As], Ds) :- insertar(Is, As, Ds).
 
 %   Segs = [seg(EvidenciaDelItem, EvidenciaDelCamino)] por cada ítem.
 propagar(_, _, _, [], _, []).
@@ -179,13 +189,15 @@ avanzar(Ev, Modo, X, Estado, item(pasillo(P), I, F, EvI), estado(B, T2), EvI, Ev
     paso_texto(X, P, A, B, Tau, T2, Paso),
     append([EvA, EvP, [Paso]], EvC).
 
-% Evidencia que sostiene la respuesta: el ítem anterior a Q, el camino
-% hasta Q, Q, el camino hasta el ítem siguiente y ese ítem.
-relevante(K, Segs, Evid) :-
-    nth0(K, Segs, seg(EvQ, EvIn)),
+% Evidencia que sostiene la respuesta: el ítem anterior a los Q, los
+% caminos hasta y entre los Q, los Q, el camino al ítem siguiente y ese ítem.
+relevante(K, NQ, Segs, Evid) :-
     (   K > 0, K0 is K - 1, nth0(K0, Segs, seg(EvAnt, _)) -> true ; EvAnt = [] ),
-    (   K1 is K + 1, nth0(K1, Segs, seg(EvSig, EvOut)) -> true ; EvSig = [], EvOut = [] ),
-    append([EvAnt, EvIn, EvQ, EvOut, EvSig], Evid).
+    KF is K + NQ - 1,
+    findall(E, ( between(K, KF, J), nth0(J, Segs, seg(EvQ, EvIn)), append(EvIn, EvQ, E) ), Es),
+    append(Es, EvQs),
+    (   K1 is KF + 1, nth0(K1, Segs, seg(EvSig, EvOut)) -> true ; EvSig = [], EvOut = [] ),
+    append([EvAnt, EvQs, EvOut, EvSig], Evid).
 
 % --- Explicación de un "no" ---------------------------------------------
 
@@ -193,7 +205,14 @@ relevante(K, Segs, Evid) :-
 %   y se explica el tramo que falla: qué lugares eran alcanzables y por
 %   qué cada puerta de salida de esa región estaba cerrada o no daba el
 %   tiempo.
-explicar_no(Ev, X, Items, Q, Evid) :-
+explicar_no(Ev, X, Items, [Q1, item(en(B), _, F2, EvQ2)], Evid) :- !,
+    Q1 = item(en(A), I1, _, EvQ1),
+    (   posible_valor_items(Ev, X, Items, Q1, no)
+    ->  explicar_no(Ev, X, Items, [Q1], Evid)
+    ;   bloqueo_region(Ev, X, A, I1, F2, [B], EvB),
+        append([EvQ1, EvQ2, EvB], Evid0), list_to_set(Evid0, Evid)
+    ).
+explicar_no(Ev, X, Items, [Q], Evid) :-
     Q = item(LQ, IQ, _, EvQ),
     partition([item(_, I, _, _)]>>(I =< IQ), Items, Antes, Despues),
     (   propagar(Ev, amplio, X, Antes, none, _),
@@ -208,6 +227,9 @@ explicar_no(Ev, X, Items, Q, Evid) :-
         append(EvQ, Evid0, Evid1),
         list_to_set(Evid1, Evid)
     ).
+
+posible_valor_items(Ev, X, Items, Q, Valor) :-
+    (   factible(Ev, amplio, X, Items, [Q], _) -> Valor = posible ; Valor = no ).
 
 ultimo_estado(_, _, [], none) :- !.
 ultimo_estado(Ev, X, Items, Estado) :-
