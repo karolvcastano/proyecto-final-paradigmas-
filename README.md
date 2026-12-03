@@ -43,3 +43,12 @@ java/      C3/C4: recepción en vivo y concurrencia (pendiente)
 scala/     C5/C6: custodia e informe (pendiente)
 docs/      Bitácora de decisiones técnicas
 ```
+
+## Arrancar todo el sistema
+
+Con Docker Desktop abierto y las herramientas instaladas (ver cada README), desde la raíz del repo:
+
+- Git Bash, Linux o Mac: `./run-todo.sh` (requiere `jq`)
+- Windows PowerShell: `powershell -ExecutionPolicy Bypass -File .\arrancar.ps1`
+
+Ambos levantan MySQL, C1, C2, Scala, Java y el simulador, en ese orden. Los logs quedan en `logs/`. Con `--conservar-datos` (o `-ConservarDatos`) no se borra la base de datos.

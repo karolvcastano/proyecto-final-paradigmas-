@@ -8,3 +8,6 @@ dist-newstyle/
 *.o
 *.dyn_hi
 *.dyn_o
+
+# Logs del arranque (run-todo.sh / arrancar.ps1)
+logs/
