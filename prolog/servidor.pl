@@ -272,7 +272,7 @@ preguntar(Texto) :-
         responder_con_limite(M, P, L, R, Info),
         M:version_evidencia(V),
         respuesta_json(V, Texto, P, R-Info, Dict),
-        set_stream(user_output, encoding(utf8)),
+        catch(set_stream(user_output, encoding(utf8)), _, true),
         json_write_dict(user_output, Dict, [width(100)]), nl
     ;   format(user_error, "No hay hechos generados; corra run.sh hechos~n", [])
     ).
