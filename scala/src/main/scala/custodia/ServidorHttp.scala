@@ -4,7 +4,7 @@ import com.sun.net.httpserver.{HttpExchange, HttpServer}
 import java.net.{InetSocketAddress, URLDecoder}
 
 // Solo se encarga de HTTP: recibe, delega en Custodia o Consultas y responde.
-final class ServidorHttp(custodia: Custodia, repo: EvidenciaRepo, consultas: Consultas, puerto: Int):
+final class ServidorHttp(custodia: Custodia, repo: EvidenciaRepo, consultas: Consultas, puerto: Int, c2: ClienteC2 = ClienteC2()):
   private val servidor = HttpServer.create(InetSocketAddress(puerto), 0)
 
   def iniciar(): Unit =
@@ -12,6 +12,7 @@ final class ServidorHttp(custodia: Custodia, repo: EvidenciaRepo, consultas: Con
     servidor.createContext("/correccion", manejarCorreccion)
     servidor.createContext("/consulta", manejarConsulta)
     servidor.createContext("/suscripcion", manejarSuscripcion)
+    servidor.createContext("/pregunta", manejarPregunta)
     servidor.setExecutor(null)
     servidor.start()
 
@@ -60,6 +61,20 @@ final class ServidorHttp(custodia: Custodia, repo: EvidenciaRepo, consultas: Con
           catch
             case e: Exception =>
               responder(ex, 400, ujson.Obj("error" -> String.valueOf(e.getMessage)).render())
+
+  // POST /pregunta se reenvía a C2 (Prolog) con el mismo cuerpo y tipo de contenido.
+  private def manejarPregunta(ex: HttpExchange): Unit =
+    if ex.getRequestMethod != "POST" then
+      responder(ex, 405, """{"error":"metodo no permitido"}""")
+    else
+      val cuerpo = new String(ex.getRequestBody.readAllBytes(), "UTF-8")
+      val tipo = Option(ex.getRequestHeaders.getFirst("Content-Type")).getOrElse("text/plain; charset=utf-8")
+      try
+        val (codigo, respuesta) = c2.pregunta(cuerpo, tipo)
+        responder(ex, codigo, respuesta)
+      catch
+        case e: Exception =>
+          responder(ex, 503, ujson.Obj("error" -> "C2 no está disponible", "detalle" -> String.valueOf(e.getMessage)).render())
 
   private def manejarSuscripcion(ex: HttpExchange): Unit =
     ex.getRequestMethod match

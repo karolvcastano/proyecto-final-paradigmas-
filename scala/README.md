@@ -49,6 +49,7 @@ La conexión a MySQL se toma de variables de entorno, con estos valores por defe
 | `MYSQL_URL` | `jdbc:mysql://localhost:3308/custodia` |
 | `MYSQL_USER` | `custodia` |
 | `MYSQL_PASSWORD` | `custodia` |
+| `C2_URL` | `http://localhost:8070` |
 
 ## Endpoints
 
@@ -59,6 +60,7 @@ La conexión a MySQL se toma de variables de entorno, con estos valores por defe
 | POST | `/correccion` | Guarda una versión corregida de un evento existente; el original se conserva |
 | GET | `/consulta?tipo=...&persona=...` | Cuenta los eventos válidos del tipo pedido (y de la persona, si se indica) |
 | GET | `/consulta?tipo=...&version=N` | Reconstruye la respuesta tal como era en la versión N |
+| POST | `/pregunta` | Reenvía la pregunta a C2 (Prolog) y devuelve su respuesta |
 | POST | `/suscripcion?tipo=...&persona=...` | Crea una suscripción a una pregunta y devuelve su `id` |
 | GET | `/suscripcion?id=...` | Devuelve la respuesta actual y `nuevos`: cuántos eventos nuevos la afectaron desde la última lectura (el contador vuelve a cero) |
 
@@ -71,3 +73,5 @@ La conexión a MySQL se toma de variables de entorno, con estos valores por defe
 - [x] Endpoint HTTP para suscripciones
 - [x] Alinear el evento con el contrato de 14 campos del equipo (estados validados; probado con casos valido, denegado y corrupto del formato de Haskell)
 - [x] Probar con el JSON completo de Haskell (76 eventos cargados sin rechazos)
+- [x] Enviar la evidencia vigente a C2 (`POST /evidencia` de Prolog) en cada alta o corrección
+- [x] Reenviar preguntas a C2 con `POST /pregunta`

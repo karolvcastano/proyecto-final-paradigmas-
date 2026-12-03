@@ -4,7 +4,13 @@ object Main:
   def main(args: Array[String]): Unit =
     val repo = crearRepo()
     val consultas = Consultas(repo)
-    val servidor = ServidorHttp(Custodia(repo, consultas.alRegistrar), repo, consultas, 8080)
+    val c2 = ClienteC2()
+    val sincronizador = Sincronizador(repo, c2)
+    // Cada entrada de evidencia (alta o corrección) también actualiza a C2.
+    val custodia = Custodia(repo, registro => { consultas.alRegistrar(registro); sincronizador.alCambiar() })
+    // Si ya hay evidencia guardada (por ejemplo, tras reiniciar), se envía a C2 al arrancar.
+    if repo.todos.nonEmpty then sincronizador.alCambiar()
+    val servidor = ServidorHttp(custodia, repo, consultas, 8080, c2)
     servidor.iniciar()
     println("Custodia escuchando en http://localhost:8080/evidencia")
     Thread.sleep(Long.MaxValue)
