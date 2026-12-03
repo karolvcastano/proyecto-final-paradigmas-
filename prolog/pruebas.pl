@@ -22,7 +22,7 @@ versiones de prueba en hechos/pruebas/ con generar/5.
 :- use_module(parser).
 
 correr :-
-    set_stream(user_output, encoding(utf8)),
+    catch(set_stream(user_output, encoding(utf8)), _, true),
     (   run_tests -> halt(0) ; halt(1) ).
 
 % --- Ayudas ---------------------------------------------------------------------
