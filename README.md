@@ -6,10 +6,10 @@ Estado actual del repositorio:
 | :--- | :--- | :--- |
 | C1 — Integrar la evidencia | Haskell | Implementado y probado |
 | C2 — Responder preguntas | Prolog | Implementado y probado |
-| C3 — Recibir la estación en vivo | Java | Pendiente |
-| C4 — Atender varios investigadores | Java | Pendiente |
-| C5 — Custodiar la evidencia | Scala | Pendiente |
-| C6 — Informe del caso | Scala | Pendiente |
+| C3 — Recibir la estación en vivo | Java | Implementado y Aprobado |
+| C4 — Atender varios investigadores | Java | Implementado y Aprobado |
+| C5 — Custodiar la evidencia | Scala | Implementado y Aprobado |
+| C6 — Informe del caso | Scala | Implementado y Aprobado |
 
 ## C1 (Haskell)
 
@@ -48,7 +48,7 @@ docs/      Bitácora de decisiones técnicas
 
 Con Docker Desktop abierto y las herramientas instaladas (ver cada README), desde la raíz del repo:
 
-- Git Bash, Linux o Mac: `./run-todo.sh` (requiere `jq`)
+- Git Bash, Linux o Mac: `./run.sh` (requiere `jq`)
 - Windows PowerShell: `powershell -ExecutionPolicy Bypass -File .\arrancar.ps1`
 
 Ambos levantan MySQL, C1, C2, Scala, Java y el simulador, en ese orden. Los logs quedan en `logs/`. Con `--conservar-datos` (o `-ConservarDatos`) no se borra la base de datos.
